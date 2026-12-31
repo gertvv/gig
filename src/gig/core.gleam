@@ -88,6 +88,7 @@ pub type External {
     typ: Poly,
     module: String,
     internal_name: String,
+    external_source: String,
     external_name: String,
     parameters: List(Parameter),
     builtin: Bool,
@@ -158,7 +159,10 @@ fn lower_constant_declaration(module_name: String, c: t.ConstantDeclaration) {
 }
 
 /// TODO: remove this function. Instead, lower_module should be called in import graph order.
-pub fn lower_modules(modules: dict.Dict(String, t.Module)) -> List(Module) {
+pub fn lower_modules(
+  modules: dict.Dict(String, t.Module),
+  target: String,
+) -> List(Module) {
   let interfaces =
     dict.map_values(modules, fn(_, module) {
       t.interface(module) |> lower_module_interface
@@ -167,7 +171,7 @@ pub fn lower_modules(modules: dict.Dict(String, t.Module)) -> List(Module) {
   dict.values(modules)
   |> list.sort(fn(a, b) { string.compare(a.name, b.name) })
   |> list.fold([], fn(acc, module) {
-    let lowered = lower_module(interfaces, module)
+    let lowered = lower_module(interfaces, module, target)
     [lowered, ..acc]
   })
 }
@@ -175,6 +179,7 @@ pub fn lower_modules(modules: dict.Dict(String, t.Module)) -> List(Module) {
 pub fn lower_module(
   interfaces: dict.Dict(String, ModuleInterface),
   module: t.Module,
+  target: String,
 ) {
   io.println("Lower " <> module.name)
   let c = Context(module: module, definition: "", interfaces:)
@@ -216,23 +221,24 @@ pub fn lower_module(
     list.fold(module.functions, acc, fn(acc, fun) {
       let attrs = fun.attributes
       let external =
-        list.find(attrs, fn(x) {
+        list.find_map(attrs, fn(x) {
           case x {
-            t.Attribute("external", [t.NameAttributeArgument("c"), ..]) -> True
-            _ -> False
+            t.Attribute(
+              "external",
+              [
+                t.NameAttributeArgument(tgt),
+                t.StringAttributeArgument(src),
+                t.StringAttributeArgument(name),
+              ],
+            )
+              if tgt == target
+            -> Ok(#(src, name))
+            _ -> Error(Nil)
           }
         })
 
       case external {
-        Ok(external) -> {
-          let assert t.Attribute(
-            _,
-            [
-              t.NameAttributeArgument("c"),
-              t.StringAttributeArgument(_src),
-              t.StringAttributeArgument(external_name),
-            ],
-          ) = external
+        Ok(#(external_source, external_name)) -> {
           let fun = fun.definition
           let typ = map_poly(fun.typ)
           let module = c.module.name
@@ -245,6 +251,7 @@ pub fn lower_module(
               typ:,
               parameters:,
               internal_name:,
+              external_source:,
               external_name:,
               module:,
               builtin:,
@@ -339,6 +346,7 @@ pub fn register_variant_functions(
     External(
       typ: variant.typ,
       internal_name: variant.id,
+      external_source: "",
       external_name: "new_" <> variant.id,
       parameters: params,
       module: module_name,

@@ -119,7 +119,8 @@ pub fn compile(gleam_file_name: String, options: CompileOptions) {
     )
 
   // TODO: lower modules in isolation
-  let modules = core.lower_modules(dict.map_values(typed, fn(_, p) { p.0 }))
+  let modules =
+    core.lower_modules(dict.map_values(typed, fn(_, p) { p.0 }), "c")
 
   // this identifies, creates, and explicitly binds, closures
   // this is the IR that could be serialized on a per-module basis
@@ -310,7 +311,7 @@ fn infer_file(
     |> result.try(parse_module(patch_module_id, _))
 
   let module = case patch_module {
-    Ok(patch) -> patch.apply(module, patch)
+    Ok(patch) -> patch.apply(module, patch, "c")
     Error(_) -> module
   }
 

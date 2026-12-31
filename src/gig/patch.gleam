@@ -3,7 +3,11 @@ import gleam/dict
 import gleam/list
 import gleam/option.{None, Some}
 
-pub fn apply(module: glance.Module, patch: glance.Module) -> glance.Module {
+pub fn apply(
+  module: glance.Module,
+  patch: glance.Module,
+  target: String,
+) -> glance.Module {
   // patch imports
   let imports =
     module.imports
@@ -12,24 +16,29 @@ pub fn apply(module: glance.Module, patch: glance.Module) -> glance.Module {
     patch.imports
     |> list.map(fn(i) { #(i.definition.module, i) })
   let merged_imports =
-    merge(imports, patch_imports, fn(a, b) {
-      glance.Definition(
-        b.attributes,
-        glance.Import(
-          location: b.definition.location,
-          module: b.definition.module,
-          alias: b.definition.alias,
-          unqualified_types: list.append(
-            a.definition.unqualified_types,
-            b.definition.unqualified_types,
+    merge(
+      imports,
+      patch_imports,
+      fn(a, b) {
+        glance.Definition(
+          b.attributes,
+          glance.Import(
+            location: b.definition.location,
+            module: b.definition.module,
+            alias: b.definition.alias,
+            unqualified_types: list.append(
+              a.definition.unqualified_types,
+              b.definition.unqualified_types,
+            ),
+            unqualified_values: list.append(
+              a.definition.unqualified_values,
+              b.definition.unqualified_values,
+            ),
           ),
-          unqualified_values: list.append(
-            a.definition.unqualified_values,
-            b.definition.unqualified_values,
-          ),
-        ),
-      )
-    })
+        )
+      },
+      target,
+    )
 
   // patch functions
   let functions =
@@ -39,10 +48,15 @@ pub fn apply(module: glance.Module, patch: glance.Module) -> glance.Module {
     patch.functions
     |> list.map(fn(f) { #(f.definition.name, f) })
   let merged_functions =
-    merge(functions, patch_functions, fn(a, b) {
-      check_matching_args(a.definition, b.definition)
-      b
-    })
+    merge(
+      functions,
+      patch_functions,
+      fn(a, b) {
+        check_matching_args(a.definition, b.definition)
+        b
+      },
+      target,
+    )
 
   // patch custom types
   let custom_types =
@@ -50,13 +64,14 @@ pub fn apply(module: glance.Module, patch: glance.Module) -> glance.Module {
   let patch_custom_types =
     list.map(patch.custom_types, fn(t) { #(t.definition.name, t) })
   let merged_custom_types =
-    merge(custom_types, patch_custom_types, fn(_, b) { b })
+    merge(custom_types, patch_custom_types, fn(_, b) { b }, target)
 
   // patch constants
   let constants = list.map(module.constants, fn(c) { #(c.definition.name, c) })
   let patch_constants =
     list.map(patch.constants, fn(c) { #(c.definition.name, c) })
-  let merged_constants = merge(constants, patch_constants, fn(_, b) { b })
+  let merged_constants =
+    merge(constants, patch_constants, fn(_, b) { b }, target)
 
   // patch type aliases
   let type_aliases =
@@ -64,7 +79,7 @@ pub fn apply(module: glance.Module, patch: glance.Module) -> glance.Module {
   let patch_type_aliases =
     list.map(patch.type_aliases, fn(a) { #(a.definition.name, a) })
   let merged_type_aliases =
-    merge(type_aliases, patch_type_aliases, fn(_, b) { b })
+    merge(type_aliases, patch_type_aliases, fn(_, b) { b }, target)
 
   glance.Module(
     imports: merged_imports,
@@ -115,14 +130,16 @@ fn merge(
   b: List(#(String, glance.Definition(d))),
   merge_item: fn(glance.Definition(d), glance.Definition(d)) ->
     glance.Definition(d),
+  target: String,
 ) -> List(glance.Definition(d)) {
   // filter out other targets
   let a =
     list.filter(a, fn(a) {
       !list.any({ a.1 }.attributes, fn(attr) {
         case attr {
-          glance.Attribute("target", [glance.Variable(_, c)]) if c != "c" ->
-            True
+          glance.Attribute("target", [glance.Variable(_, tgt)])
+            if tgt != target
+          -> True
           _ -> False
         }
       })
